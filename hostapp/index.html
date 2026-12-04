@@ -82,7 +82,8 @@
     <div class="actions">
       <span id="status" role="status" aria-live="polite">Ready. Click the button to prepare the dataset and send it to the viewer.</span>
       <button id="sendBtn" type="button">Send data to viewer</button>
-	  <button id="printBtn" type="button">Print Map</button>
+	    <button id="printBtn" type="button">Print Map</button>
+      <button id="getImageBtn" type="button">Get Map Image</button>
     </div>
   </header>
 
@@ -133,6 +134,7 @@
     const viewerFrame = document.getElementById("viewer");
     const sendBtn = document.getElementById("sendBtn");
     const printBtn = document.getElementById("printBtn");
+    const getImageBtn = document.getElementById("getImageBtn");
     const statusEl = document.getElementById("status");
     const placeholder = document.getElementById("placeholder");
 
@@ -296,51 +298,94 @@
       //  printBtn.disabled = false;
       }
     });
+
+  async function processPrintResponse(channel) {
+    return new Promise((resolve, reject) => {
+
+        channel.port1.onmessage = async (event) => {
+        channel.port1.close();
+        const { action, payload } = event.data || {};
+        if (action === "PRINT_COMPLETE" && payload?.printUrl) {
+      
+          const w = 900, h = 700;
+          const left = window.screenX + (window.outerWidth - w) / 2;
+          const top = window.screenY + (window.outerHeight - h) / 2;
+          
+          let printUrl = payload?.printUrl;
+          const isDataUrl = typeof printUrl === "string" && printUrl.toLowerCase().startsWith("data:");
+          if (isDataUrl) {
+            const response = await fetch(printUrl);
+            if (!response.ok) throw new Error("The print data could not be read.");
+            const blob = await response.blob();
+            printUrl = URL.createObjectURL(blob);
+          }
+          const printWindow = window.open(
+            printUrl,
+            "Print",
+            `popup,width=${w},height=${h},left=${left},top=${top},toolbar=no,location=no,menubar=no,status=no`
+          );
+          
+          if (!printWindow) {
+            alert("The print window was blocked. Allow pop-ups for this site and try again.");
+          } else {
+            setStatus("Print opened in a new window.", "ok");
+          }
+          resolve();
+        } else {
+          const message = payload?.message || "There was an error printing the map.";
+          console.log(payload?.error || "Unknown error printing the map.");
+          reject(new Error(message));
+        }
+      };
+    });
+    
+  }
 	
 	function printMap() {
 
 		return new Promise((resolve, reject) => {
-		const channel = new MessageChannel();
-
-		channel.port1.onmessage = async (event) => {
-			channel.port1.close();
-			const { action, payload } = event.data || {};
-			if (action === "PRINT_COMPLETE" && payload?.printUrl) {
-		
-				const w = 900, h = 700;
-				const left = window.screenX + (window.outerWidth - w) / 2;
-				const top = window.screenY + (window.outerHeight - h) / 2;
-				
-				let printUrl = payload?.printUrl;
-				const isDataUrl = typeof printUrl === "string" && printUrl.toLowerCase().startsWith("data:");
-				if (isDataUrl) {
-				  const response = await fetch(printUrl);
-				  if (!response.ok) throw new Error("The print data could not be read.");
-				  const blob = await response.blob();
-				  printUrl = URL.createObjectURL(blob);
-				}
-				const printWindow = window.open(
-				  printUrl,
-				  "Print",
-				  `popup,width=${w},height=${h},left=${left},top=${top},toolbar=no,location=no,menubar=no,status=no`
-				);
-				
-				if (!printWindow) {
-					alert("The print window was blocked. Allow pop-ups for this site and try again.");
-				} else {
-					setStatus("Print opened in a new window.", "ok");
-				}
-				resolve();
-			} else {
-				const message = "There was an error printing the map.";
-				console.log(payload?.error || "Unknown error printing the map.");
-				reject(new Error(message));
-			}
-		};
-		viewerFrame.contentWindow.postMessage({ action: "PRINT_MAP", payload : {layoutURL: CONFIG.printLayoutURL} }, viewerOrigin, [channel.port2]);
+		  const channel = new MessageChannel();
+      processPrintResponse(channel).then(resolve).catch(reject);
+		  viewerFrame.contentWindow.postMessage({ action: "PRINT_MAP", payload : {layoutURL: CONFIG.printLayoutURL} }, viewerOrigin, [channel.port2]);
     });
+  }
 	
-}
+    // ------------------------------------------------------------------
+  // Get Map Image
+  // ------------------------------------------------------------------
+  getImageBtn.addEventListener("click", async () => {
+    getImageBtn.disabled = true;
+    setStatus("Requesting map image...");
+
+
+    try {
+      if (!viewerFrame.contentWindow) {
+        throw new Error("The viewer is not loaded yet.");
+      }
+      const response = await requestMapImage();
+      console.log("GET_MAP_IMAGE response:", response);
+      setStatus("Map image received.", "ok");
+    } catch (err) {
+      console.error(err);
+      setStatus(err.message || "Something went wrong.", "error");
+    } finally {
+      getImageBtn.disabled = false;
+    }
+  });
+
+
+  function requestMapImage() {
+    return new Promise((resolve, reject) => {
+      const channel = new MessageChannel();
+      processPrintResponse(channel).then(resolve).catch(reject);
+      viewerFrame.contentWindow.postMessage(
+        { action: "GET_MAP_IMAGE" },
+        viewerOrigin,
+        [channel.port2]
+      );
+    });
+  }
+
 	
   </script>
 </body>
