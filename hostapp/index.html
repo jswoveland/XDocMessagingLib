@@ -302,7 +302,7 @@
 		return new Promise((resolve, reject) => {
 		const channel = new MessageChannel();
 
-		channel.port1.onmessage = (event) => {
+		channel.port1.onmessage = async (event) => {
 			channel.port1.close();
 			const { action, payload } = event.data || {};
 			if (action === "PRINT_COMPLETE" && payload?.printUrl) {
@@ -314,7 +314,7 @@
 				let printUrl = payload?.printUrl;
 				const isDataUrl = typeof printUrl === "string" && printUrl.toLowerCase().startsWith("data:");
 				if (isDataUrl) {
-				  const response = await fetch(dataUrl);
+				  const response = await fetch(printUrl);
 				  if (!response.ok) throw new Error("The print data could not be read.");
 				  const blob = await response.blob();
 				  printUrl = URL.createObjectURL(blob);
@@ -325,11 +325,11 @@
 				  `popup,width=${w},height=${h},left=${left},top=${top},toolbar=no,location=no,menubar=no,status=no`
 				);
 				
-				if (printWindow) {
-				} else {
+				if (!printWindow) {
 					alert("The print window was blocked. Allow pop-ups for this site and try again.");
+				} else {
+					setStatus("Print opened in a new window.", "ok");
 				}
-				setStatus("Print opened in a new window.", "ok");
 				resolve();
 			} else {
 				const message = "There was an error printing the map.";
