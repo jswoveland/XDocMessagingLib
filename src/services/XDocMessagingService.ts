@@ -1,10 +1,17 @@
-import { ServiceModelProperties } from "@vertigis/web/models";
+import { command } from "@vertigis/web/messaging";
 import { ConfigurableServiceBase, serializable, PropertyDefs, ConfigurableServiceProperties } from "@vertigis/web/services";
 
 
 export interface XDocMessagingServicesProperties extends ConfigurableServiceProperties {
     allowedOrigin: string;
     windowEventWorkflowID: string;
+}
+
+export interface PostMessageCommandArg {
+        target: MessageEventSource | null;
+        action: string;
+        payload: any;
+        targetOrigin: string | null;
 }
 
 @serializable
@@ -16,6 +23,7 @@ export default class XDocMessagingService extends ConfigurableServiceBase<XDocMe
         super();
         this._config = config;
     }
+    
     protected override async _onInitialize() {
         await super._onInitialize();
         if (!this._config?.allowedOrigin || !this._config?.windowEventWorkflowID) {
@@ -42,39 +50,43 @@ export default class XDocMessagingService extends ConfigurableServiceBase<XDocMe
         };
     }
 
+    /**
+     * Posts a message to the target window or MessagePort.
+     * @param arg The command argument containing the target, action, payload, and targetOrigin.
+     */
+    @command("XDocMessagingService.postMessage")
+    protected _myCommand(arg: PostMessageCommandArg): void {
+        console.log(
+            `Executing 'XDocMessagingService.postMessage' with argument '${arg.action}' and payload '${JSON.stringify(arg.payload)}' to target origin '${arg.targetOrigin}'`
+        );
+        const _target = arg.target ?? window.opener ?? window.parent;
+        if(!_target) {
+            console.error("XDocMessagingService.postMessage: No target window found to post message to.");
+            return;
+        }
+        const _targetOrigin = _target.origin ?? arg.targetOrigin ?? this._config.allowedOrigin;
+        if(_target instanceof MessagePort) {
+            _target.postMessage({ action: arg.action, payload: arg.payload });
+        } else {
+            _target.postMessage({ action: arg.action, payload: arg.payload }, _targetOrigin);
+        }
+    }
+
     private _receiveMessage(event: MessageEvent) {
-        // eslint-disable-next-line no-debugger
         console.log("XDocMessagingService received message", event);
-       // const data = event.data;
-       // let eventJson;
         if(event.origin != this._config.allowedOrigin) {
 
             console.log("XDocMessagingService received message from untrusted origin", event.origin);
             return;
         }
-        // try {
-        //     eventJson = JSON.stringify(event);
-        // } catch (e) {
-        //     console.log("Cannot parse event object", e);
-        //     return;
-        // }
-        // eslint-disable-next-line no-void
-        void this.messages.commands.workflow.run.execute({ id: this._config.windowEventWorkflowID, inputs: { event } });
-
-        // if(data && event.origin != this._config.allowedOrigin) {
-        //     if (typeof event.data == 'string') {
-        //         try {
-        //             dataObj = JSON.parse(event.data);
-        //         } catch (e) {
-        //             console.log("Cannot parse event data", e);
-        //             return;
-        //         }
-        //     } else {
-        //         console.log("Cannot parse event data");
-        //         return;
-        //     }
-        // }
+        this.messages.commands.workflow.run.execute({ id: this._config.windowEventWorkflowID, inputs: { event } }).catch((error) => {
+            console.error("XDocMessagingService workflow execution failed", error);
+        });
     }
 
 
+
+
 }
+
+

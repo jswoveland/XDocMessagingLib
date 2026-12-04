@@ -13,4 +13,10 @@ export default function registerXDocMessagingService(registry: LibraryRegistry):
         // application startup. Defaults to `false`.
         loadOnStartup: true,
     }); 
+
+    registry.registerCommand({
+        name: "XDocMessagingService.postMessage",
+        serviceId: "XDocMessagingService",
+
+    });
 }

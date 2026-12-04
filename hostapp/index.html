@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Host app - VertiGIS Studio Web prototype (ArcGIS JS SDK query)</title>
+  <link rel="stylesheet" href="https://js.arcgis.com/4.31/esri/themes/light/main.css" />
+  <style>
+    :root {
+      --bg: #f5f6f8;
+      --panel: #ffffff;
+      --text: #1d2330;
+      --muted: #5f6878;
+      --border: #d9dde5;
+      --accent: #1f6feb;
+      --accent-text: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    .actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    button {
+      font: inherit;
+      font-size: 14px;
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: var(--accent-text);
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { filter: brightness(0.95); }
+    button:focus-visible { outline: 3px solid rgba(31, 111, 235, 0.4); outline-offset: 2px; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    #status { font-size: 13px; color: var(--muted); max-width: 520px; }
+    #status.error { color: #b42318; }
+    #status.ok { color: #067647; }
+    main { flex: 1; position: relative; min-height: 0; }
+    iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #e9ecf1;
+    }
+    .notice {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      color: var(--muted);
+      pointer-events: none;
+    }
+    .notice.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Housing units - VertiGIS Studio Web prototype</h1>
+    <div class="actions">
+      <span id="status" role="status" aria-live="polite">Ready. Click the button to prepare the dataset and send it to the viewer.</span>
+      <button id="sendBtn" type="button">Send data to viewer</button>
+	  <button id="printBtn" type="button">Print Map</button>
+    </div>
+  </header>
+
+  <main>
+    <iframe id="viewer" title="VertiGIS Studio Web viewer" allow="geolocation"></iframe>
+    <div id="placeholder" class="notice">
+      Set <code>CONFIG.viewerUrl</code> in this file to your VertiGIS Studio Web viewer URL.
+    </div>
+  </main>
+
+  <script src="https://js.arcgis.com/4.31/"></script>
+  <script>
+    // ------------------------------------------------------------------
+    // Configuration
+    // ------------------------------------------------------------------
+    const CONFIG = {
+      // URL of your VertiGIS Studio Web viewer.
+      viewerUrl: "https://apps.vertigisstudio.com/web/?app=df719b22782e4072b25f7c82a481f77e&debug=true",
+
+      // Map service layer queried with the ArcGIS JS SDK.
+      layerUrl: "https://p3eplmys2rvchkjx.svcs.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_Census_2020_DHC_Housing_Units/FeatureServer/3",
+
+      // Same query parameters as the schema comparison.
+      spatialReferenceWkid: 102100,
+      outFields: ["NAME", "State", "County", "H0030003", "H0040004", "H004_calc_numOwn", "OBJECTID"],
+      where: "County='Los Angeles County'",
+
+      // The service returns at most 1000 records per request, so results are fetched in pages.
+      pageSize: 1000,
+
+      // Class-breaks renderer on H0040004.
+      renderField: "H0040004",
+      classBreaks: [
+        { minValue: 0,   maxValue: 99,   color: [215, 25, 28, 255], label: "< 100" },
+        { minValue: 100, maxValue: 199,  color: [253, 174, 97, 255], label: "100 - 200" },
+        { minValue: 200, maxValue: 299,  color: [255, 255, 191, 255], label: "200 - 300" },
+        { minValue: 300, maxValue: 399,  color: [171, 221, 164, 255], label: "300 - 400" },
+        { minValue: 400, maxValue: 8324, color: [43, 131, 186, 255], label: "> 400" }
+      ],
+	  
+	  //Print Layout id
+	  printLayoutURL: "https://latitudegeo.maps.arcgis.com/home/item.html?id=6ac99df175254680a7e53da226edc0ca"
+    };
+
+    // ------------------------------------------------------------------
+    // Elements
+    // ------------------------------------------------------------------
+    const viewerFrame = document.getElementById("viewer");
+    const sendBtn = document.getElementById("sendBtn");
+    const printBtn = document.getElementById("printBtn");
+    const statusEl = document.getElementById("status");
+    const placeholder = document.getElementById("placeholder");
+
+    const viewerIsConfigured = !CONFIG.viewerUrl.includes("YOUR-VERTIGIS-STUDIO-WEB-URL");
+    let viewerOrigin = null;
+
+    if (viewerIsConfigured) {
+      viewerOrigin = new URL(CONFIG.viewerUrl).origin;
+      viewerFrame.src = CONFIG.viewerUrl;
+      placeholder.classList.add("hidden");
+    } else {
+      sendBtn.disabled = true;
+      setStatus("Viewer URL not configured.", "error");
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+    function setStatus(message, kind = "") {
+      statusEl.textContent = message;
+      statusEl.className = kind;
+    }
+
+    // Loads the ArcGIS modules (AMD loader from the JS SDK script).
+    function loadModules() {
+      return new Promise((resolve, reject) =>
+        require(
+          [
+            "esri/layers/FeatureLayer",
+            "esri/rest/support/Query",
+            "esri/geometry/Extent",
+            "esri/geometry/SpatialReference"
+          ],
+          (FeatureLayer, Query, Extent, SpatialReference) =>
+            resolve({ FeatureLayer, Query, Extent, SpatialReference }),
+          reject
+        )
+      );
+    }
+
+    // Retrieves every matching feature, one page at a time.
+    // The total is read first so the loop knows when all pages have been fetched.
+    async function fetchAllFeatures(layer, Query, sr) {
+      const total = await layer.queryFeatureCount({ where: CONFIG.where });
+      const features = [];
+
+      while (features.length < total) {
+        const query = new Query({
+          where: CONFIG.where,
+          outFields: CONFIG.outFields,
+          orderByFields: ["OBJECTID ASC"], // stable order, so pages do not overlap
+          returnGeometry: true,
+          outSpatialReference: sr,
+          start: features.length,
+          num: CONFIG.pageSize
+        });
+
+        const page = await layer.queryFeatures(query);
+        if (page.features.length === 0) break; // nothing more to retrieve
+
+        features.push(...page.features);
+        setStatus(`Retrieved ${features.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} features...`);
+      }
+
+      return features;
+    }
+
+    // Queries the layer with the ArcGIS JS SDK and returns plain feature objects,
+    // each with *_alias attributes taken from the layer's field aliases.
+    async function queryFeatures() {
+      const { FeatureLayer, Query, SpatialReference } = await loadModules();
+      const sr = new SpatialReference({ wkid: CONFIG.spatialReferenceWkid });
+
+      const layer = new FeatureLayer({ url: CONFIG.layerUrl, outFields: CONFIG.outFields });
+      await layer.load();
+
+      const aliases = {};
+      for (const field of layer.fields) {
+        if (field.alias) aliases[field.name] = field.alias;
+      }
+
+      const graphics = await fetchAllFeatures(layer, Query, sr);
+
+      return graphics.map((graphic) => {
+        const attributes = { ...graphic.attributes };
+        for (const name of Object.keys(graphic.attributes)) {
+          if (aliases[name] !== undefined) {
+            attributes[`${name}_alias`] = aliases[name];
+          }
+        }
+        const geometry = graphic.geometry.toJSON();
+        return {
+          attributes,
+          geometry: { type: "polygon", rings: geometry.rings, spatialReference: geometry.spatialReference }
+        };
+      });
+    }
+
+    // Builds the class-breaks renderer (JS API format) from CONFIG.
+    function buildClassBreaksRenderer() {
+      return {
+        type: "class-breaks",
+        field: CONFIG.renderField,
+        classBreakInfos: CONFIG.classBreaks.map((b) => ({
+          minValue: b.minValue,
+          maxValue: b.maxValue,
+		  label: b.label,
+          symbol: {
+            type: "simple-fill",
+            color: b.color,
+            outline: { color: [110, 110, 110, 255], width: 0.5 }
+          }
+        }))
+      };
+    }
+
+    // ------------------------------------------------------------------
+    // Send
+    // ------------------------------------------------------------------
+    sendBtn.addEventListener("click", async () => {
+      sendBtn.disabled = true;
+      setStatus("Preparing the dataset...");
+
+      try {
+        const features = await queryFeatures();
+        const renderer = buildClassBreaksRenderer();
+
+        if (!viewerFrame.contentWindow) {
+          throw new Error("The viewer is not loaded yet.");
+        }
+
+        // Send only to the viewer origin, never to "*".
+        viewerFrame.contentWindow.postMessage({ action: "RENDER_FEATURES", payload : {features, renderer} }, viewerOrigin);
+
+        setStatus(`Sent ${features.length.toLocaleString("en-US")} features to the viewer.`, "ok");
+      } catch (err) {
+        console.error(err);
+        setStatus(err.message || "Something went wrong.", "error");
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+	
+	// ------------------------------------------------------------------
+    // Print
+    // ------------------------------------------------------------------
+    printBtn.addEventListener("click", async () => { 
+    //  printBtn.disabled = true;
+      setStatus("Printing Map...");
+
+      try {
+        if (!viewerFrame.contentWindow) {
+          throw new Error("The viewer is not loaded yet.");
+        }
+        await printMap();
+        
+      } catch (err) {
+        console.error(err);
+        setStatus(err.message || "Something went wrong.", "error");
+      } finally {
+      //  printBtn.disabled = false;
+      }
+    });
+	
+	function printMap() {
+
+		return new Promise((resolve, reject) => {
+		const channel = new MessageChannel();
+
+		channel.port1.onmessage = (event) => {
+			channel.port1.close();
+			const { action, payload } = event.data || {};
+			if (action === "PRINT_COMPLETE" && payload?.printUrl) {
+		
+				const w = 900, h = 700;
+				const left = window.screenX + (window.outerWidth - w) / 2;
+				const top = window.screenY + (window.outerHeight - h) / 2;
+				
+				let printUrl = payload?.printUrl;
+				const isDataUrl = typeof printUrl === "string" && printUrl.toLowerCase().startsWith("data:");
+				if (isDataUrl) {
+				  const response = await fetch(dataUrl);
+				  if (!response.ok) throw new Error("The print data could not be read.");
+				  const blob = await response.blob();
+				  printUrl = URL.createObjectURL(blob);
+				}
+				const printWindow = window.open(
+				  printUrl,
+				  "Print",
+				  `popup,width=${w},height=${h},left=${left},top=${top},toolbar=no,location=no,menubar=no,status=no`
+				);
+				
+				if (printWindow) {
+				} else {
+					alert("The print window was blocked. Allow pop-ups for this site and try again.");
+				}
+				setStatus("Print opened in a new window.", "ok");
+				resolve();
+			} else {
+				const message = "There was an error printing the map.";
+				console.log(payload?.error || "Unknown error printing the map.");
+				reject(new Error(message));
+			}
+		};
+		viewerFrame.contentWindow.postMessage({ action: "PRINT_MAP", payload : {layoutURL: CONFIG.printLayoutURL} }, viewerOrigin, [channel.port2]);
+    });
+	
+}
+	
+  </script>
+</body>
+</html>
